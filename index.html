@@ -23,7 +23,7 @@ input{width:100%;background:#071426;color:#fff;margin-bottom:10px}button{backgro
 <header><h1>EPG XML Viewer</h1><p>Visor de guías XMLTV y archivos XML.GZ. Pega el enlace directo de una fuente.</p></header>
 <section class="panel">
 <label for="url">URL de la guía XML / XML.GZ</label>
-<div class="row"><input id="url" type="url" placeholder="https://servidor/guia.xml.gz"><button id="load">Cargar guía</button></div>
+<div class="row"><input id="url" type="url" placeholder="https://servidor/guia.xml.gz"><button id="load" type="button" onclick="window.loadGuide()">Cargar guía</button></div>
 <div id="status">Esperando una URL. La fuente debe permitir solicitudes CORS desde el navegador.</div>
 </section>
 <section id="results" hidden>
@@ -67,5 +67,5 @@ async function load(){
 }
 function renderChannels(){const q=$('filter').value.toLowerCase();const arr=[...channelMap.values()].filter(c=>(c.name+' '+c.id).toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));$('count').textContent=arr.length+' de '+channelMap.size+' canales';$('channels').innerHTML=arr.map(c=>'<button class="channel '+(c.id===selectedId?'active':'')+'" data-id="'+esc(c.id)+'">'+esc(c.name)+'<div class="tag">'+esc(c.id)+' · '+c.programs.length+' programas</div></button>').join('')||'<p class="muted">No hay coincidencias.</p>';document.querySelectorAll('.channel').forEach(b=>b.addEventListener('click',()=>{selectedId=b.dataset.id;renderChannels();renderPrograms()}));}
 function renderPrograms(){const c=channelMap.get(selectedId);if(!c)return;$('selected').textContent=c.name;$('channelMeta').textContent='ID: '+c.id+' · '+c.programs.length+' programas';const now=Date.now();const sorted=c.programs.sort((a,b)=>a.start-b.start);let idx=sorted.findIndex(p=>p.start<=now&&p.stop>now);if(idx<0)idx=sorted.findIndex(p=>p.start>now);const list=sorted.slice(Math.max(0,idx),Math.max(0,idx)+40);$('programs').innerHTML=list.map((p,i)=>'<article class="program"><div class="time">'+fmt(p.start)+' – '+fmt(p.stop)+(p.start<=now&&p.stop>now?' · AHORA':'')+'</div><div class="title">'+esc(p.title)+'</div>'+(p.category?'<div class="tag">'+esc(p.category)+'</div>':'')+(p.desc?'<div class="desc">'+esc(p.desc)+'</div>':'')+'</article>').join('')||'<p class="muted">Este canal no tiene programas en la guía.</p>';}
-$('load').addEventListener('click',load);$('filter').addEventListener('input',renderChannels);$('url').addEventListener('keydown',e=>{if(e.key==='Enter')load()});
+window.loadGuide=load;\n$('status').textContent='Visor listo. Pega una URL y pulsa Cargar guía.';\n$('load').addEventListener('click',load);$('filter').addEventListener('input',renderChannels);$('url').addEventListener('keydown',e=>{if(e.key==='Enter')load()});
 </script></body></html>
