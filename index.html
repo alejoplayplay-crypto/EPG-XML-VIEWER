@@ -27,6 +27,13 @@ input{width:100%;background:#071426;color:#fff;margin-bottom:10px}button{backgro
 <div id="status">Esperando una URL. La fuente debe permitir solicitudes CORS desde el navegador.</div>
 </section>
 <section id="results" hidden>
+<div class="panel">
+<strong>Comparar IDs con otra guía XML / XML.GZ</strong>
+<p class="muted">Pega una segunda URL. El visor leerá automáticamente los IDs de sus canales y los comparará con la guía ya cargada.</p>
+<div class="row"><input id="url2" type="url" placeholder="https://servidor/segunda-guia.xml.gz"><button id="compare" type="button" onclick="window.compareGuides()">Comparar IDs</button></div>
+<div id="compareStatus" class="muted">Carga primero una guía para habilitar la comparación.</div>
+<div id="compareResult"></div>
+</div>
 <div class="panel"><label for="filter">Buscar canal por nombre o ID</label><input id="filter" placeholder="Escribe el nombre o tvg-id..."><div class="muted" id="count"></div></div>
 <div class="layout">
 <div class="panel"><strong>Canales</strong><div id="channels"></div></div>
@@ -65,6 +72,39 @@ async function load(){
  }catch(e){$('status').textContent='No se pudo cargar la guía.\n'+e.message+'\n\nSi aparece un error CORS, el servidor de origen debe permitir el acceso desde páginas web. Comprueba también que la URL sea directa y pública.';}
  finally{$('load').disabled=false;}
 }
+async function readChannelIds(url){
+ const response=await fetch(url);if(!response.ok)throw Error('HTTP '+response.status+' '+response.statusText);
+ if(!response.body)throw Error('El navegador no permite leer el archivo.');
+ const networkReader=response.body.getReader();const first=await networkReader.read();if(first.done)throw Error('El segundo archivo está vacío.');
+ const firstBytes=first.value;const gz=firstBytes[0]===31&&firstBytes[1]===139;
+ let source=new ReadableStream({start(controller){controller.enqueue(firstBytes);const pump=async()=>{try{while(true){const x=await networkReader.read();if(x.done){controller.close();break}controller.enqueue(x.value)}}catch(e){try{controller.error(e)}catch(_){}}};pump()}});
+ if(gz){if(!('DecompressionStream'in window))throw Error('Este navegador no admite descompresión GZIP.');source=source.pipeThrough(new DecompressionStream('gzip'));}
+ const reader=source.getReader(),decoder=new TextDecoder();let buffer='',ids=new Map(),finished=false;
+ while(!finished){const part=await reader.read();if(part.done)break;buffer+=decoder.decode(part.value,{stream:true});
+  let end;while((end=buffer.indexOf('</channel>'))>=0){const stop=end+10,start=buffer.lastIndexOf('<channel',end);if(start>=0){const block=buffer.slice(start,stop),id=attr(block,'id');if(id)ids.set(id,textTag(block,'display-name')||id);}buffer=buffer.slice(stop);}
+  if(buffer.includes('<programme')){finished=true;try{await reader.cancel()}catch(_){}}
+  if(buffer.length>2*1024*1024)throw Error('No se pudieron localizar las etiquetas de canales en el XML.');
+ }
+ return ids;
+}
+async function compareGuides(){
+ const url=$('url2').value.trim();if(!url){$('compareStatus').textContent='Ingresa la URL de la segunda guía.';return}
+ if(!channelMap.size){$('compareStatus').textContent='Primero debes cargar la guía principal.';return}
+ $('compare').disabled=true;$('compareResult').innerHTML='';$('compareStatus').textContent='Descargando la segunda guía y leyendo sus IDs...';
+ try{
+  const second=await readChannelIds(url),first=channelMap,common=[],onlyFirst=[],onlySecond=[];
+  for(const [id,c] of first){if(second.has(id))common.push({id,name:c.name,other:second.get(id)});else onlyFirst.push({id,name:c.name});}
+  for(const [id,name] of second)if(!first.has(id))onlySecond.push({id,name});
+  const rows=(items)=>items.length?items.map(x=>'<div class="tag">'+esc(x.id)+' · '+esc(x.name)+'</div>').join(''):'<p class="muted">Ninguno.</p>';
+  $('compareStatus').textContent='Comparación terminada. Coincidencia exacta de IDs.';
+  $('compareResult').innerHTML='<p><strong>'+common.length+'</strong> IDs coincidentes · <strong>'+onlyFirst.length+'</strong> solo en la primera guía · <strong>'+onlySecond.length+'</strong> solo en la segunda guía · <strong>'+second.size+'</strong> canales en la segunda guía.</p>'+
+   '<details open><summary>IDs coincidentes ('+common.length+')</summary>'+rows(common)+'</details>'+
+   '<details><summary>Solo en la primera guía ('+onlyFirst.length+')</summary>'+rows(onlyFirst)+'</details>'+
+   '<details><summary>Solo en la segunda guía ('+onlySecond.length+')</summary>'+rows(onlySecond)+'</details>';
+ }catch(e){$('compareStatus').textContent='No se pudo comparar: '+e.message+' Comprueba que la URL sea directa y permita CORS.';}
+ finally{$('compare').disabled=false;}
+}
+window.compareGuides=compareGuides;
 function renderChannels(){const q=$('filter').value.toLowerCase();const arr=[...channelMap.values()].filter(c=>(c.name+' '+c.id).toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));$('count').textContent=arr.length+' de '+channelMap.size+' canales';$('channels').innerHTML=arr.map(c=>'<button class="channel '+(c.id===selectedId?'active':'')+'" data-id="'+esc(c.id)+'">'+esc(c.name)+'<div class="tag">'+esc(c.id)+' · '+c.programs.length+' programas</div></button>').join('')||'<p class="muted">No hay coincidencias.</p>';document.querySelectorAll('.channel').forEach(b=>b.addEventListener('click',()=>{selectedId=b.dataset.id;renderChannels();renderPrograms()}));}
 function renderPrograms(){const c=channelMap.get(selectedId);if(!c)return;$('selected').textContent=c.name;$('channelMeta').textContent='ID: '+c.id+' · '+c.programs.length+' programas';const now=Date.now();const sorted=c.programs.sort((a,b)=>a.start-b.start);let idx=sorted.findIndex(p=>p.start<=now&&p.stop>now);if(idx<0)idx=sorted.findIndex(p=>p.start>now);const list=sorted.slice(Math.max(0,idx),Math.max(0,idx)+40);$('programs').innerHTML=list.map((p,i)=>'<article class="program"><div class="time">'+fmt(p.start)+' – '+fmt(p.stop)+(p.start<=now&&p.stop>now?' · AHORA':'')+'</div><div class="title">'+esc(p.title)+'</div>'+(p.category?'<div class="tag">'+esc(p.category)+'</div>':'')+(p.desc?'<div class="desc">'+esc(p.desc)+'</div>':'')+'</article>').join('')||'<p class="muted">Este canal no tiene programas en la guía.</p>';}
 window.loadGuide=load;\n$('status').textContent='Visor listo. Pega una URL y pulsa Cargar guía.';\n$('load').addEventListener('click',load);$('filter').addEventListener('input',renderChannels);$('url').addEventListener('keydown',e=>{if(e.key==='Enter')load()});
