@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#071426">
+<title>EPG XML Viewer</title>
+<style>
+:root{color-scheme:dark;--bg:#07111f;--panel:#101f33;--line:#243a56;--blue:#168cff;--muted:#9bb0c9}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#07111f,#0b1d33);color:#edf5ff;font:15px system-ui, sans-serif}
+main{max-width:1100px;margin:auto;padding:22px 16px 60px}header{margin-bottom:22px}h1{margin:0;color:#64b5ff;font-size:clamp(26px,5vw,38px)}header p,.muted{color:var(--muted)}
+.panel{background:#101f33eF;border:1px solid var(--line);border-radius:15px;padding:16px;margin:14px 0}
+label{display:block;font-weight:650;margin-bottom:8px}input,button{font:inherit;border-radius:9px;padding:12px;border:1px solid #345273}
+input{width:100%;background:#071426;color:#fff;margin-bottom:10px}button{background:var(--blue);color:white;font-weight:700;cursor:pointer;border:0}button:disabled{opacity:.55}
+.row{display:flex;gap:9px;flex-wrap:wrap}.row button{flex:0 0 auto}.row input{flex:1 1 400px}
+#status{white-space:pre-wrap;color:#b9d8f7;line-height:1.5}.layout{display:grid;grid-template-columns:minmax(220px,310px) 1fr;gap:14px}
+#channels{max-height:65vh;overflow:auto}.channel{display:block;width:100%;text-align:left;background:#0b192a;border:1px solid var(--line);margin:5px 0;font-weight:500}.channel.active{border-color:#4da9ff;background:#12345a}
+.program{padding:12px 0;border-bottom:1px solid var(--line)}.program:last-child{border:0}.time{color:#69baff;font-variant-numeric:tabular-nums;font-weight:700}.title{font-weight:700;margin:4px 0}.desc{color:#b3c5d9;white-space:pre-wrap;line-height:1.45}.tag{font-size:12px;color:#91a9c3}
+@media(max-width:700px){.layout{grid-template-columns:1fr}#channels{max-height:35vh}}
+</style>
+</head>
+<body><main>
+<header><h1>EPG XML Viewer</h1><p>Visor de guías XMLTV y archivos XML.GZ. Pega el enlace directo de una fuente.</p></header>
+<section class="panel">
+<label for="url">URL de la guía XML / XML.GZ</label>
+<div class="row"><input id="url" type="url" placeholder="https://servidor/guia.xml.gz"><button id="load">Cargar guía</button></div>
+<div id="status">Esperando una URL. La fuente debe permitir solicitudes CORS desde el navegador.</div>
+</section>
+<section id="results" hidden>
+<div class="panel"><label for="filter">Buscar canal por nombre o ID</label><input id="filter" placeholder="Escribe el nombre o tvg-id..."><div class="muted" id="count"></div></div>
+<div class="layout">
+<div class="panel"><strong>Canales</strong><div id="channels"></div></div>
+<div class="panel"><strong id="selected">Programación</strong><div class="muted" id="channelMeta">Selecciona un canal para ver su programación.</div><div id="programs"></div></div>
+</div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let channelMap=new Map(), selectedId=null, allPrograms=0;
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function attr(s,n){const m=s.match(new RegExp('(?:^|\\s)'+n+'\\s*=\\s*["\\']([^"\\']*)["\\']','i'));return m?m[1]:''}
+function xmlDate(s){if(!s)return NaN;const m=s.match(/^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?\\s*([+-]\\d{4}|Z)?/);if(!m)return NaN;const zone=m[7]||'+0000';const iso=m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':'+m[5]+':'+(m[6]||'00')+(zone==='Z'?'Z':zone.slice(0,3)+':'+zone.slice(3));return Date.parse(iso);}
+function fmt(ms){return new Date(ms).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
+function textTag(s,t){const m=s.match(new RegExp('<'+t+'\\b[^>]*>([\\s\\S]*?)</'+t+'>','i'));return m?m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').trim():'';}
+function addChannel(block){const id=attr(block,'id');if(!id)return;const name=textTag(block,'display-name')||id;if(!channelMap.has(id))channelMap.set(id,{id,name,programs:[]});}
+function addProgram(block){const id=attr(block,'channel');if(!id)return;const start=xmlDate(attr(block,'start')),stop=xmlDate(attr(block,'stop'));if(!Number.isFinite(start)||!Number.isFinite(stop))return;const c=channelMap.get(id)||{id,name:id,programs:[]};channelMap.set(id,c);c.programs.push({start,stop,title:textTag(block,'title')||'(Sin título)',desc:textTag(block,'desc'),category:textTag(block,'category')});allPrograms++;}
+async function load(){
+ const url=$('url').value.trim();if(!url){$('status').textContent='Ingresa una URL.';return}
+ $('load').disabled=true;$('results').hidden=true;$('status').textContent='Conectando y descargando...';channelMap=new Map();allPrograms=0;selectedId=null;
+ try{
+  const r=await fetch(url);if(!r.ok)throw Error('HTTP '+r.status+' '+r.statusText);
+  let stream=r.body;if(!stream)throw Error('El navegador no permite leer el flujo de descarga.');
+  const reader=stream.getReader();const first=await reader.read();if(first.done)throw Error('El archivo está vacío.');
+  let bytes=first.value;const gz=bytes[0]===31&&bytes[1]===139;
+  let source=new ReadableStream({start(controller){controller.enqueue(bytes);const pump=async()=>{try{while(true){const x=await reader.read();if(x.done){controller.close();break}controller.enqueue(x.value)}}catch(e){controller.error(e)}};pump()}});
+  if(gz){if(!('DecompressionStream'in window))throw Error('Este navegador no admite descompresión GZIP. Prueba Chrome actualizado.');source=source.pipeThrough(new DecompressionStream('gzip'));}
+  const rd=source.getReader(),decoder=new TextDecoder();let buf='',bytesRead=0,lastUi=0;
+  $('status').textContent='Descargando'+(gz?' y descomprimiendo GZIP':'')+'; leyendo XMLTV...';
+  while(true){const x=await rd.read();if(x.done)break;bytesRead+=x.value.length;buf+=decoder.decode(x.value,{stream:true});
+   let ci;while((ci=buf.indexOf('</channel>'))>=0){const end=ci+10;const start=buf.lastIndexOf('<channel',ci);if(start>=0)addChannel(buf.slice(start,end));buf=buf.slice(end);}
+   let pi;while((pi=buf.indexOf('</programme>'))>=0){const end=pi+12;const start=buf.lastIndexOf('<programme',pi);if(start>=0)addProgram(buf.slice(start,end));buf=buf.slice(end);}
+   if(bytesRead-lastUi>2*1024*1024){$('status').textContent='Leídos '+(bytesRead/1048576).toFixed(1)+' MB · '+channelMap.size+' canales · '+allPrograms+' programas';lastUi=bytesRead;}
+  }
+  buf+=decoder.decode();$('results').hidden=false;$('status').textContent='Guía cargada correctamente'+(gz?' (GZIP descomprimido)':'')+'.\nCanales: '+channelMap.size+' · Programas: '+allPrograms+' · Datos procesados: '+(bytesRead/1048576).toFixed(1)+' MB.';
+  renderChannels();if(channelMap.size){selectedId=channelMap.keys().next().value;renderChannels();renderPrograms();}
+ }catch(e){$('status').textContent='No se pudo cargar la guía.\n'+e.message+'\n\nSi aparece un error CORS, el servidor de origen debe permitir el acceso desde páginas web. Comprueba también que la URL sea directa y pública.';}
+ finally{$('load').disabled=false;}
+}
+function renderChannels(){const q=$('filter').value.toLowerCase();const arr=[...channelMap.values()].filter(c=>(c.name+' '+c.id).toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name));$('count').textContent=arr.length+' de '+channelMap.size+' canales';$('channels').innerHTML=arr.map(c=>'<button class="channel '+(c.id===selectedId?'active':'')+'" data-id="'+esc(c.id)+'">'+esc(c.name)+'<div class="tag">'+esc(c.id)+' · '+c.programs.length+' programas</div></button>').join('')||'<p class="muted">No hay coincidencias.</p>';document.querySelectorAll('.channel').forEach(b=>b.addEventListener('click',()=>{selectedId=b.dataset.id;renderChannels();renderPrograms()}));}
+function renderPrograms(){const c=channelMap.get(selectedId);if(!c)return;$('selected').textContent=c.name;$('channelMeta').textContent='ID: '+c.id+' · '+c.programs.length+' programas';const now=Date.now();const sorted=c.programs.sort((a,b)=>a.start-b.start);let idx=sorted.findIndex(p=>p.start<=now&&p.stop>now);if(idx<0)idx=sorted.findIndex(p=>p.start>now);const list=sorted.slice(Math.max(0,idx),Math.max(0,idx)+40);$('programs').innerHTML=list.map((p,i)=>'<article class="program"><div class="time">'+fmt(p.start)+' – '+fmt(p.stop)+(p.start<=now&&p.stop>now?' · AHORA':'')+'</div><div class="title">'+esc(p.title)+'</div>'+(p.category?'<div class="tag">'+esc(p.category)+'</div>':'')+(p.desc?'<div class="desc">'+esc(p.desc)+'</div>':'')+'</article>').join('')||'<p class="muted">Este canal no tiene programas en la guía.</p>';}
+$('load').addEventListener('click',load);$('filter').addEventListener('input',renderChannels);$('url').addEventListener('keydown',e=>{if(e.key==='Enter')load()});
+</script></body></html>
