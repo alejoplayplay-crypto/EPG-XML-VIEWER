@@ -37,7 +37,7 @@ input{width:100%;background:#071426;color:#fff;margin-bottom:10px}button{backgro
 const $=id=>document.getElementById(id);
 let channelMap=new Map(), selectedId=null, allPrograms=0;
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function attr(s,n){const m=s.match(new RegExp('(?:^|\\s)'+n+'\\s*=\\s*["\\']([^"\\']*)["\\']','i'));return m?m[1]:''}
+function attr(s,n){const re=/([\\w:-]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)')/g;let m;while((m=re.exec(s)))if(m[1].toLowerCase()===n.toLowerCase())return m[2]??m[3]??'';return '';}
 function xmlDate(s){if(!s)return NaN;const m=s.match(/^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})?\\s*([+-]\\d{4}|Z)?/);if(!m)return NaN;const zone=m[7]||'+0000';const iso=m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':'+m[5]+':'+(m[6]||'00')+(zone==='Z'?'Z':zone.slice(0,3)+':'+zone.slice(3));return Date.parse(iso);}
 function fmt(ms){return new Date(ms).toLocaleString([], {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});}
 function textTag(s,t){const m=s.match(new RegExp('<'+t+'\\b[^>]*>([\\s\\S]*?)</'+t+'>','i'));return m?m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').trim():'';}
